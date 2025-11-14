@@ -44,7 +44,7 @@ export const VoiceRecorder = ({
 
       mediaRecorder.onstop = () => {
         console.log('Recording stopped. Total chunks:', chunksRef.current.length);
-        const blob = new Blob(chunksRef.current, { type: mimeType || 'audio/webm' });
+        const blob = new Blob(chunksRef.current, { type: 'audio/wav' });
         console.log('Created blob:', blob.size, 'bytes, type:', blob.type);
         
         if (blob.size === 0) {
