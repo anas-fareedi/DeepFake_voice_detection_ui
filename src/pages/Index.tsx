@@ -31,7 +31,7 @@ const Index = () => {
       const formData = new FormData();
       formData.append("file", audioData);
 
-      const response = await fetch("http://127.0.0.1:8000/predict", {
+      const response = await fetch("https://deepfake-voice-detection-1.onrender.com/predict", {
         method: "POST",
         body: formData,
       });
@@ -130,7 +130,7 @@ const Index = () => {
 
         {/* Footer */}
         <div className="text-center text-sm text-muted-foreground">
-          <p>Ensure your backend server is running on http://127.0.0.1:8000</p>
+          <p>Powered by advanced AI detection technology</p>
         </div>
       </div>
     </div>
