@@ -27,41 +27,114 @@ const Index = () => {
     setPrediction(null);
     setConfidence(null);
 
-    try {
+    // Prepare form data with a safe filename (some backends require it)
+    const buildFormData = () => {
       const formData = new FormData();
-      formData.append("file", audioData);
+      const isFile = audioData instanceof File;
+      const type = (audioData as Blob).type || "audio/webm";
+      const ext = type.includes("mp3")
+        ? "mp3"
+        : type.includes("wav")
+        ? "wav"
+        : type.includes("m4a")
+        ? "m4a"
+        : "webm";
+      const safeName = isFile
+        ? (audioData as File).name
+        : `${(fileName || "recording").replace(/\s+/g, "_")}.${ext}`;
 
-      const response = await fetch("https://deepfake-voice-detection-1.onrender.com/predict", {
-        method: "POST",
-        body: formData,
-      });
+      // Pass filename explicitly for Blobs
+      formData.append("file", audioData, safeName);
+      return { formData, safeName };
+    };
 
-      if (!response.ok) {
-        throw new Error(`Server error: ${response.status}`);
+    // Retry helper with exponential backoff and timeout per attempt
+    const fetchWithRetry = async (formData: FormData, retries = 2) => {
+      const delays = [0, 1500, 3000];
+      let lastError: unknown = null;
+
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        try {
+          const controller = new AbortController();
+          const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+          const response = await fetch(
+            "https://deepfake-voice-detection-1.onrender.com/predict",
+            {
+              method: "POST",
+              body: formData,
+              signal: controller.signal,
+            }
+          );
+
+          clearTimeout(timeoutId);
+
+          if (!response.ok) {
+            // Retry on 5xx
+            if (response.status >= 500 && attempt < retries) {
+              await new Promise((r) => setTimeout(r, delays[attempt + 1] || 1500));
+              continue;
+            }
+            throw new Error(`Server error: ${response.status}`);
+          }
+
+          return response;
+        } catch (err: any) {
+          lastError = err;
+          const isAbort = err?.name === "AbortError";
+          const isNetwork = isAbort || err?.message?.includes("Failed to fetch");
+
+          if (attempt < retries && isNetwork) {
+            if (attempt === 0) {
+              toast.message("Warming up backend...", {
+                description: "Retrying request",
+              });
+            }
+            await new Promise((r) => setTimeout(r, delays[attempt + 1] || 1500));
+            continue;
+          }
+          throw err;
+        }
       }
 
+      throw lastError;
+    };
+
+    try {
+      const { formData, safeName } = buildFormData();
+      const response = await fetchWithRetry(formData, 2);
       const result = await response.json();
-      
-      const predictionValue = result.prediction.toLowerCase() as "real" | "fake";
-      const confidenceValue = parseFloat(result.confidence);
+
+      const rawPrediction = String(result.prediction || "").toLowerCase();
+      if (rawPrediction !== "real" && rawPrediction !== "fake") {
+        throw new Error("Unexpected response format from server");
+      }
+
+      const predictionValue = rawPrediction as "real" | "fake";
+      const confidenceValue = Number(result.confidence ?? 0);
 
       setPrediction(predictionValue);
-      setConfidence(confidenceValue);
+      setConfidence(isNaN(confidenceValue) ? 0 : confidenceValue);
 
       const newHistoryItem: HistoryItem = {
         id: Date.now().toString(),
         timestamp: new Date(),
         prediction: predictionValue,
-        confidence: confidenceValue,
-        fileName: fileName,
+        confidence: isNaN(confidenceValue) ? 0 : confidenceValue,
+        fileName: fileName || (audioData instanceof File ? audioData.name : safeName),
       };
 
       setHistory((prev) => [newHistoryItem, ...prev].slice(0, 10));
-
       toast.success("Analysis complete!");
-    } catch (error) {
+    } catch (error: any) {
       console.error("Analysis error:", error);
-      toast.error("Failed to analyze audio. Please ensure the backend is running.");
+      const isAbort = error?.name === "AbortError";
+      const isNetwork = isAbort || error?.message?.includes("Failed to fetch");
+      if (isNetwork) {
+        toast.error("Could not reach backend. It may be waking up—please try again.");
+      } else {
+        toast.error(error?.message || "Failed to analyze audio.");
+      }
     } finally {
       setIsProcessing(false);
     }
