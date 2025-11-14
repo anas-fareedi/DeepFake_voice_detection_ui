@@ -19,27 +19,58 @@ export const VoiceRecorder = ({
   const startRecording = useCallback(async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mediaRecorder = new MediaRecorder(stream);
+      
+      // Try to use a more compatible MIME type
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+        ? 'audio/webm'
+        : MediaRecorder.isTypeSupported('audio/mp4')
+        ? 'audio/mp4'
+        : '';
+
+      console.log('Using MIME type:', mimeType);
+
+      const mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       mediaRecorderRef.current = mediaRecorder;
       chunksRef.current = [];
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) {
+          console.log('Audio chunk received:', e.data.size, 'bytes');
           chunksRef.current.push(e.data);
         }
       };
 
       mediaRecorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: "audio/webm" });
+        console.log('Recording stopped. Total chunks:', chunksRef.current.length);
+        const blob = new Blob(chunksRef.current, { type: mimeType || 'audio/webm' });
+        console.log('Created blob:', blob.size, 'bytes, type:', blob.type);
+        
+        if (blob.size === 0) {
+          toast.error("No audio was recorded. Please try again.");
+          return;
+        }
+        
         onRecordingComplete(blob);
         stream.getTracks().forEach((track) => track.stop());
       };
 
-      mediaRecorder.start();
+      mediaRecorder.onerror = (event) => {
+        console.error('MediaRecorder error:', event);
+        toast.error("Recording error occurred");
+      };
+
+      mediaRecorder.start(100); // Collect data every 100ms
       setIsRecording(true);
+      console.log('Recording started');
       toast.success("Recording started");
     } catch (error) {
-      toast.error("Failed to access microphone");
+      if (error instanceof Error && error.name === 'NotAllowedError') {
+        toast.error("Microphone access denied. Please allow microphone access.");
+      } else {
+        toast.error("Failed to access microphone");
+      }
       console.error("Recording error:", error);
     }
   }, [onRecordingComplete]);
