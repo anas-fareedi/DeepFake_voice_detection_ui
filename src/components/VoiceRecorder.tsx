@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from "react";
+import { useState, useRef, useCallback, useEffect } from "react";
 import { Mic, Square } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
@@ -8,94 +8,167 @@ interface VoiceRecorderProps {
   isProcessing: boolean;
 }
 
+const MAX_SECONDS = 30;
+const MIN_MS = 700;
+const BARS = 7;
+
 export const VoiceRecorder = ({
   onRecordingComplete,
   isProcessing,
 }: VoiceRecorderProps) => {
   const [isRecording, setIsRecording] = useState(false);
+  const [seconds, setSeconds] = useState(0);
+  const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0.15));
+
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
+  const startedAtRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  const cleanup = useCallback(() => {
+    if (timerRef.current) clearInterval(timerRef.current);
+    timerRef.current = null;
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    audioCtxRef.current?.close().catch(() => undefined);
+    audioCtxRef.current = null;
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+    setLevels(Array(BARS).fill(0.15));
+    setSeconds(0);
+  }, []);
+
+  useEffect(() => cleanup, [cleanup]);
+
+  const stopRecording = useCallback(() => {
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    setIsRecording(false);
+  }, []);
 
   const startRecording = useCallback(async () => {
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast.error("Recording isn't supported in this browser.");
+      return;
+    }
+
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      
-      // Try to use a more compatible MIME type
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : MediaRecorder.isTypeSupported('audio/mp4')
-        ? 'audio/mp4'
-        : '';
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+      });
+      streamRef.current = stream;
 
-      console.log('Using MIME type:', mimeType);
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+      ];
+      const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
 
-      const mediaRecorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const mediaRecorder = new MediaRecorder(
+        stream,
+        mimeType ? { mimeType } : undefined
+      );
       mediaRecorderRef.current = mediaRecorder;
       chunksRef.current = [];
+      startedAtRef.current = Date.now();
 
       mediaRecorder.ondataavailable = (e) => {
-        if (e.data.size > 0) {
-          console.log('Audio chunk received:', e.data.size, 'bytes');
-          chunksRef.current.push(e.data);
-        }
+        if (e.data.size > 0) chunksRef.current.push(e.data);
       };
 
       mediaRecorder.onstop = () => {
-        console.log('Recording stopped. Total chunks:', chunksRef.current.length);
-        const blob = new Blob(chunksRef.current, { type: 'audio/wav' });
-        console.log('Created blob:', blob.size, 'bytes, type:', blob.type);
-        
+        const duration = Date.now() - startedAtRef.current;
+        const blob = new Blob(chunksRef.current, {
+          type: mediaRecorder.mimeType || mimeType || "audio/webm",
+        });
+        cleanup();
+
         if (blob.size === 0) {
-          toast.error("No audio was recorded. Please try again.");
+          toast.error("No audio captured. Please try again.");
           return;
         }
-        
+        if (duration < MIN_MS) {
+          toast.error("Recording too short — hold for at least a second.");
+          return;
+        }
         onRecordingComplete(blob);
-        stream.getTracks().forEach((track) => track.stop());
       };
 
-      mediaRecorder.onerror = (event) => {
-        console.error('MediaRecorder error:', event);
-        toast.error("Recording error occurred");
+      mediaRecorder.onerror = () => {
+        toast.error("Recording error occurred.");
+        cleanup();
+        setIsRecording(false);
       };
 
-      mediaRecorder.start(100); // Collect data every 100ms
-      setIsRecording(true);
-      console.log('Recording started');
-      toast.success("Recording started");
-    } catch (error) {
-      if (error instanceof Error && error.name === 'NotAllowedError') {
-        toast.error("Microphone access denied. Please allow microphone access.");
-      } else {
-        toast.error("Failed to access microphone");
+      // Live input level meter
+      try {
+        const ctx = new AudioContext();
+        audioCtxRef.current = ctx;
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        ctx.createMediaStreamSource(stream).connect(analyser);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        const tick = () => {
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / data.length);
+          setLevels((prev) => [
+            ...prev.slice(1),
+            Math.min(1, Math.max(0.12, rms * 4)),
+          ]);
+          rafRef.current = requestAnimationFrame(tick);
+        };
+        rafRef.current = requestAnimationFrame(tick);
+      } catch {
+        // Level meter is optional; recording continues without it.
       }
-      console.error("Recording error:", error);
-    }
-  }, [onRecordingComplete]);
 
-  const stopRecording = useCallback(() => {
-    if (mediaRecorderRef.current && isRecording) {
-      mediaRecorderRef.current.stop();
-      setIsRecording(false);
-      toast.success("Recording stopped");
+      timerRef.current = setInterval(() => {
+        const elapsed = Math.floor((Date.now() - startedAtRef.current) / 1000);
+        setSeconds(elapsed);
+        if (elapsed >= MAX_SECONDS) {
+          toast.message(`Reached the ${MAX_SECONDS}s limit — analyzing.`);
+          stopRecording();
+        }
+      }, 250);
+
+      mediaRecorder.start(250);
+      setIsRecording(true);
+    } catch (error) {
+      cleanup();
+      const name = (error as Error)?.name;
+      if (name === "NotAllowedError") {
+        toast.error("Microphone access denied. Allow it in your browser settings.");
+      } else if (name === "NotFoundError") {
+        toast.error("No microphone found.");
+      } else {
+        toast.error("Failed to access microphone.");
+      }
     }
-  }, [isRecording]);
+  }, [cleanup, onRecordingComplete, stopRecording]);
 
   const handleToggleRecording = useCallback(() => {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
-    }
+    if (isRecording) stopRecording();
+    else startRecording();
   }, [isRecording, startRecording, stopRecording]);
 
   return (
     <div className="flex flex-col items-center space-y-6">
       <Button
+        type="button"
         onClick={handleToggleRecording}
         disabled={isProcessing}
+        aria-label={isRecording ? "Stop recording" : "Start recording"}
+        aria-pressed={isRecording}
         className={`relative w-24 h-24 md:w-32 md:h-32 rounded-full transition-all duration-300 ${
           isRecording
             ? "bg-cyber-red hover:bg-cyber-red/90 animate-pulse-glow glow-red"
@@ -107,7 +180,7 @@ export const VoiceRecorder = ({
         ) : (
           <Mic className="w-10 h-10 md:w-12 md:h-12" />
         )}
-        
+
         {isRecording && (
           <span className="absolute inset-0 rounded-full border-4 border-cyber-red animate-ping opacity-75" />
         )}
@@ -115,25 +188,24 @@ export const VoiceRecorder = ({
 
       <div className="text-center space-y-2">
         <p className="text-lg font-semibold text-foreground">
-          {isRecording ? "Recording..." : "Record Voice"}
+          {isRecording
+            ? `Recording… ${seconds}s / ${MAX_SECONDS}s`
+            : "Record Voice"}
         </p>
         <p className="text-sm text-muted-foreground">
           {isRecording
-            ? "Click again to stop and analyze"
-            : "Click to start recording"}
+            ? "Tap again to stop and analyze"
+            : `Tap to start (up to ${MAX_SECONDS} seconds)`}
         </p>
       </div>
 
       {isRecording && (
-        <div className="flex space-x-2 items-center">
-          {[...Array(5)].map((_, i) => (
+        <div className="flex h-12 items-center gap-1.5" aria-hidden="true">
+          {levels.map((level, i) => (
             <div
               key={i}
-              className="w-1 bg-cyber-red rounded-full animate-pulse"
-              style={{
-                height: `${Math.random() * 30 + 20}px`,
-                animationDelay: `${i * 0.1}s`,
-              }}
+              className="w-1.5 rounded-full bg-cyber-red transition-[height] duration-100"
+              style={{ height: `${Math.round(level * 48)}px` }}
             />
           ))}
         </div>
