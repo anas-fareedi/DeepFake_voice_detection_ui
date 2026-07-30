@@ -1,9 +1,10 @@
 import { Card } from "./ui/card";
-import { CheckCircle2, XCircle, Clock } from "lucide-react";
+import { CheckCircle2, XCircle, Clock, Trash2 } from "lucide-react";
+import { Button } from "./ui/button";
 
-interface HistoryItem {
+export interface HistoryItem {
   id: string;
-  timestamp: Date;
+  timestamp: string; // ISO string, safe to persist
   prediction: "real" | "fake";
   confidence: number;
   fileName?: string;
@@ -11,25 +12,40 @@ interface HistoryItem {
 
 interface HistoryListProps {
   history: HistoryItem[];
+  onClear?: () => void;
 }
 
-export const HistoryList = ({ history }: HistoryListProps) => {
+export const HistoryList = ({ history, onClear }: HistoryListProps) => {
   if (history.length === 0) {
     return null;
   }
 
   return (
     <Card className="p-6 cyber-border bg-card/50 backdrop-blur">
-      <h3 className="text-xl font-bold text-foreground mb-4 flex items-center gap-2">
-        <Clock className="w-5 h-5 text-primary" />
-        Recent Checks
-      </h3>
-      
-      <div className="space-y-3">
+      <div className="flex items-center justify-between mb-4">
+        <h3 className="text-xl font-bold text-foreground flex items-center gap-2">
+          <Clock className="w-5 h-5 text-primary" />
+          Recent Checks
+        </h3>
+        {onClear && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onClear}
+            className="text-muted-foreground hover:text-foreground"
+          >
+            <Trash2 className="w-4 h-4 mr-1" />
+            Clear
+          </Button>
+        )}
+      </div>
+
+      <ul className="space-y-3">
         {history.map((item) => {
           const isReal = item.prediction === "real";
+          const date = new Date(item.timestamp);
           return (
-            <div
+            <li
               key={item.id}
               className="flex items-center justify-between p-3 rounded-lg bg-secondary/50 border border-border hover:border-primary/30 transition-colors"
             >
@@ -39,9 +55,13 @@ export const HistoryList = ({ history }: HistoryListProps) => {
                 ) : (
                   <XCircle className="w-5 h-5 text-cyber-red flex-shrink-0" />
                 )}
-                
+
                 <div className="flex-1 min-w-0">
-                  <p className={`font-semibold text-sm ${isReal ? "text-cyber-green" : "text-cyber-red"}`}>
+                  <p
+                    className={`font-semibold text-sm ${
+                      isReal ? "text-cyber-green" : "text-cyber-red"
+                    }`}
+                  >
                     {item.prediction.toUpperCase()}
                   </p>
                   {item.fileName && (
@@ -56,17 +76,20 @@ export const HistoryList = ({ history }: HistoryListProps) => {
                 <span className="text-sm font-bold text-foreground">
                   {item.confidence.toFixed(1)}%
                 </span>
-                <span className="text-xs text-muted-foreground">
-                  {item.timestamp.toLocaleTimeString([], {
+                <time
+                  dateTime={item.timestamp}
+                  className="text-xs text-muted-foreground"
+                >
+                  {date.toLocaleTimeString([], {
                     hour: "2-digit",
                     minute: "2-digit",
                   })}
-                </span>
+                </time>
               </div>
-            </div>
+            </li>
           );
         })}
-      </div>
+      </ul>
     </Card>
   );
 };
