@@ -1,6 +1,7 @@
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { toast } from "sonner";
+import { validateAudioFile } from "@/lib/audio";
 
 interface FileUploadProps {
   onFileSelect: (file: File) => void;
@@ -9,11 +10,28 @@ interface FileUploadProps {
 
 export const FileUpload = ({ onFileSelect, isProcessing }: FileUploadProps) => {
   const [isDragging, setIsDragging] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(true);
-  }, []);
+  const accept = useCallback(
+    (file: File | undefined) => {
+      if (!file) return;
+      const error = validateAudioFile(file);
+      if (error) {
+        toast.error(error);
+        return;
+      }
+      onFileSelect(file);
+    },
+    [onFileSelect]
+  );
+
+  const handleDragOver = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      if (!isProcessing) setIsDragging(true);
+    },
+    [isProcessing]
+  );
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -24,29 +42,19 @@ export const FileUpload = ({ onFileSelect, isProcessing }: FileUploadProps) => {
     (e: React.DragEvent) => {
       e.preventDefault();
       setIsDragging(false);
-
-      const files = Array.from(e.dataTransfer.files);
-      const audioFile = files.find((file) =>
-        ["audio/wav", "audio/mpeg", "audio/mp4", "audio/x-m4a"].includes(file.type)
-      );
-
-      if (audioFile) {
-        onFileSelect(audioFile);
-      } else {
-        toast.error("Please upload a valid audio file (.wav, .mp3, .m4a)");
-      }
+      if (isProcessing) return;
+      accept(e.dataTransfer.files?.[0]);
     },
-    [onFileSelect]
+    [accept, isProcessing]
   );
 
   const handleFileInput = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        onFileSelect(file);
-      }
+      accept(e.target.files?.[0]);
+      // Reset so selecting the same file again re-triggers analysis.
+      if (inputRef.current) inputRef.current.value = "";
     },
-    [onFileSelect]
+    [accept]
   );
 
   return (
@@ -61,6 +69,7 @@ export const FileUpload = ({ onFileSelect, isProcessing }: FileUploadProps) => {
       onDrop={handleDrop}
     >
       <input
+        ref={inputRef}
         type="file"
         accept=".wav,.mp3,.m4a,audio/*"
         onChange={handleFileInput}
@@ -76,14 +85,10 @@ export const FileUpload = ({ onFileSelect, isProcessing }: FileUploadProps) => {
           <Upload className="w-8 h-8 text-primary" />
         </div>
         <div className="text-center space-y-2">
-          <p className="text-lg font-semibold text-foreground">
-            Upload Audio File
-          </p>
-          <p className="text-sm text-muted-foreground">
-            Drag & drop or click to select
-          </p>
+          <p className="text-lg font-semibold text-foreground">Upload Audio File</p>
+          <p className="text-sm text-muted-foreground">Drag & drop or click to select</p>
           <p className="text-xs text-muted-foreground">
-            Supports .wav, .mp3, .m4a
+            Supports .wav, .mp3, .m4a — up to 25 MB
           </p>
         </div>
       </label>

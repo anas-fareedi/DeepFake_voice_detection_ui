@@ -1,158 +1,133 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FileUpload } from "@/components/FileUpload";
 import { VoiceRecorder } from "@/components/VoiceRecorder";
 import { ResultsDisplay } from "@/components/ResultsDisplay";
-import { HistoryList } from "@/components/HistoryList";
+import { HistoryList, type HistoryItem } from "@/components/HistoryList";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Shield, Waves } from "lucide-react";
 import { toast } from "sonner";
+import { analyzeAudio } from "@/lib/audio";
 
-interface HistoryItem {
-  id: string;
-  timestamp: Date;
-  prediction: "real" | "fake";
-  confidence: number;
-  fileName?: string;
-}
+const HISTORY_KEY = "dvd_history_v1";
+const MAX_HISTORY = 10;
+
+const loadHistory = (): HistoryItem[] => {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? (parsed.slice(0, MAX_HISTORY) as HistoryItem[]) : [];
+  } catch {
+    return [];
+  }
+};
 
 const Index = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [prediction, setPrediction] = useState<"real" | "fake" | null>(null);
   const [confidence, setConfidence] = useState<number | null>(null);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [history, setHistory] = useState<HistoryItem[]>(loadHistory);
 
-  const handleAnalyzeAudio = async (audioData: File | Blob, fileName?: string) => {
-    setIsProcessing(true);
-    setPrediction(null);
-    setConfidence(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
 
-    // Prepare form data with a safe filename (some backends require it)
-    const buildFormData = () => {
-      const formData = new FormData();
-      const isFile = audioData instanceof File;
-      const type = (audioData as Blob).type || "audio/webm";
-      const ext = type.includes("mp3")
-        ? "mp3"
-        : type.includes("wav")
-        ? "wav"
-        : type.includes("m4a")
-        ? "m4a"
-        : "webm";
-      const safeName = isFile
-        ? (audioData as File).name
-        : `${(fileName || "recording").replace(/\s+/g, "_")}.${ext}`;
-
-      // Pass filename explicitly for Blobs
-      formData.append("file", audioData, safeName);
-      return { formData, safeName };
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
     };
+  }, []);
 
-    // Retry helper with exponential backoff and timeout per attempt
-    const fetchWithRetry = async (formData: FormData, retries = 2) => {
-      const delays = [0, 1500, 3000];
-      let lastError: unknown = null;
+  useEffect(() => {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
+    } catch {
+      // Storage may be unavailable (private mode); history stays in memory.
+    }
+  }, [history]);
 
-      for (let attempt = 0; attempt <= retries; attempt++) {
-        try {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 20000);
+  const handleAnalyzeAudio = useCallback(
+    async (audioData: File | Blob, fallbackName: string) => {
+      // Cancel any in-flight analysis before starting a new one.
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
-          const response = await fetch(
-            "https://deepfake-voice-detection-1.onrender.com/predict",
+      setIsProcessing(true);
+      setPrediction(null);
+      setConfidence(null);
+
+      try {
+        const { result, fileName } = await analyzeAudio(audioData, fallbackName, {
+          signal: controller.signal,
+          onRetry: (attempt) =>
+            toast.message("Warming up the detector…", {
+              description: `Retrying (attempt ${attempt + 1} of 3)`,
+            }),
+        });
+
+        if (!mountedRef.current || controller.signal.aborted) return;
+
+        setPrediction(result.prediction);
+        setConfidence(result.confidence);
+        setHistory((prev) =>
+          [
             {
-              method: "POST",
-              body: formData,
-              signal: controller.signal,
-            }
-          );
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              timestamp: new Date().toISOString(),
+              prediction: result.prediction,
+              confidence: result.confidence,
+              fileName,
+            },
+            ...prev,
+          ].slice(0, MAX_HISTORY)
+        );
+        toast.success("Analysis complete");
+      } catch (error) {
+        const err = error as { name?: string; message?: string };
+        if (err?.name === "AbortError" && controller.signal.aborted && !mountedRef.current) {
+          return;
+        }
+        if (!mountedRef.current) return;
 
-          clearTimeout(timeoutId);
-
-          if (!response.ok) {
-            // Retry on 5xx
-            if (response.status >= 500 && attempt < retries) {
-              await new Promise((r) => setTimeout(r, delays[attempt + 1] || 1500));
-              continue;
-            }
-            throw new Error(`Server error: ${response.status}`);
-          }
-
-          return response;
-        } catch (err: any) {
-          lastError = err;
-          const isAbort = err?.name === "AbortError";
-          const isNetwork = isAbort || err?.message?.includes("Failed to fetch");
-
-          if (attempt < retries && isNetwork) {
-            if (attempt === 0) {
-              toast.message("Warming up backend...", {
-                description: "Retrying request",
-              });
-            }
-            await new Promise((r) => setTimeout(r, delays[attempt + 1] || 1500));
-            continue;
-          }
-          throw err;
+        if (err?.name === "AbortError" || err?.message?.includes("Failed to fetch")) {
+          toast.error("Couldn't reach the detector. It may be waking up — try again.");
+        } else {
+          toast.error(err?.message || "Failed to analyze audio.");
+        }
+      } finally {
+        if (mountedRef.current && abortRef.current === controller) {
+          setIsProcessing(false);
+          abortRef.current = null;
         }
       }
+    },
+    []
+  );
 
-      throw lastError;
-    };
+  const handleCancel = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setIsProcessing(false);
+    toast.message("Analysis cancelled");
+  }, []);
 
-    try {
-      const { formData, safeName } = buildFormData();
-      const response = await fetchWithRetry(formData, 2);
-      const result = await response.json();
+  const handleFileSelect = useCallback(
+    (file: File) => handleAnalyzeAudio(file, file.name),
+    [handleAnalyzeAudio]
+  );
 
-      const rawPrediction = String(result.prediction || "").toLowerCase();
-      if (rawPrediction !== "real" && rawPrediction !== "fake") {
-        throw new Error("Unexpected response format from server");
-      }
-
-      const predictionValue = rawPrediction as "real" | "fake";
-      const confidenceValue = Number(result.confidence ?? 0);
-
-      setPrediction(predictionValue);
-      setConfidence(isNaN(confidenceValue) ? 0 : confidenceValue);
-
-      const newHistoryItem: HistoryItem = {
-        id: Date.now().toString(),
-        timestamp: new Date(),
-        prediction: predictionValue,
-        confidence: isNaN(confidenceValue) ? 0 : confidenceValue,
-        fileName: fileName || (audioData instanceof File ? audioData.name : safeName),
-      };
-
-      setHistory((prev) => [newHistoryItem, ...prev].slice(0, 10));
-      toast.success("Analysis complete!");
-    } catch (error: any) {
-      console.error("Analysis error:", error);
-      const isAbort = error?.name === "AbortError";
-      const isNetwork = isAbort || error?.message?.includes("Failed to fetch");
-      if (isNetwork) {
-        toast.error("Could not reach backend. It may be waking up—please try again.");
-      } else {
-        toast.error(error?.message || "Failed to analyze audio.");
-      }
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handleFileSelect = (file: File) => {
-    handleAnalyzeAudio(file, file.name);
-  };
-
-  const handleRecordingComplete = (blob: Blob) => {
-    handleAnalyzeAudio(blob, "Voice Recording");
-  };
+  const handleRecordingComplete = useCallback(
+    (blob: Blob) => handleAnalyzeAudio(blob, "Voice Recording"),
+    [handleAnalyzeAudio]
+  );
 
   return (
-    <div className="min-h-screen py-8 px-4 md:px-6 lg:px-8">
+    <main className="min-h-screen py-8 px-4 md:px-6 lg:px-8">
       <div className="max-w-4xl mx-auto space-y-8">
-        {/* Header */}
-        <div className="text-center space-y-4 animate-fade-in">
+        <header className="text-center space-y-4 animate-fade-in">
           <div className="flex items-center justify-center gap-3 mb-4">
             <Shield className="w-10 h-10 md:w-12 md:h-12 text-primary glow-cyan" />
             <h1 className="text-4xl md:text-5xl lg:text-6xl font-bold tracking-tight bg-gradient-to-r from-primary via-accent to-primary bg-clip-text text-transparent">
@@ -166,23 +141,29 @@ const Index = () => {
             <Waves className="w-4 h-4 text-primary" />
             <span>Powered by advanced deep learning models</span>
           </div>
-        </div>
+        </header>
 
-        {/* Results */}
-        {(prediction || isProcessing) && (
-          <ResultsDisplay
-            prediction={prediction}
-            confidence={confidence}
-            isProcessing={isProcessing}
-          />
-        )}
+        <section aria-live="polite" aria-busy={isProcessing}>
+          {(prediction || isProcessing) && (
+            <div className="space-y-3">
+              <ResultsDisplay
+                prediction={prediction}
+                confidence={confidence}
+                isProcessing={isProcessing}
+              />
+              {isProcessing && (
+                <div className="flex justify-center">
+                  <Button variant="ghost" size="sm" onClick={handleCancel}>
+                    Cancel
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
 
-        {/* Main Input Section */}
         <Card className="p-6 md:p-8 cyber-border bg-card/50 backdrop-blur space-y-6">
-          <FileUpload
-            onFileSelect={handleFileSelect}
-            isProcessing={isProcessing}
-          />
+          <FileUpload onFileSelect={handleFileSelect} isProcessing={isProcessing} />
 
           <div className="flex items-center gap-4">
             <Separator className="flex-1" />
@@ -198,15 +179,13 @@ const Index = () => {
           />
         </Card>
 
-        {/* History */}
-        <HistoryList history={history} />
+        <HistoryList history={history} onClear={() => setHistory([])} />
 
-        {/* Footer */}
-        <div className="text-center text-sm text-muted-foreground">
-          <p>Powered by advanced AI detection technology</p>
-        </div>
+        <footer className="text-center text-sm text-muted-foreground">
+          <p>Results are probabilistic — treat them as a signal, not proof.</p>
+        </footer>
       </div>
-    </div>
+    </main>
   );
 };
 
