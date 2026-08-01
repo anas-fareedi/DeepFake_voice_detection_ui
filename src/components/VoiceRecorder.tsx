@@ -148,8 +148,10 @@ export const VoiceRecorder = ({
 
       mediaRecorder.start(250);
       setIsRecording(true);
+      onRecordingStateChange?.(true);
     } catch (error) {
       cleanup();
+      onRecordingStateChange?.(false);
       const name = (error as Error)?.name;
       if (name === "NotAllowedError") {
         toast.error("Microphone access denied. Allow it in your browser settings.");
@@ -159,7 +161,7 @@ export const VoiceRecorder = ({
         toast.error("Failed to access microphone.");
       }
     }
-  }, [cleanup, onRecordingComplete, stopRecording]);
+  }, [cleanup, onRecordingComplete, onRecordingStateChange, stopRecording]);
 
   const handleToggleRecording = useCallback(() => {
     if (isRecording) stopRecording();
