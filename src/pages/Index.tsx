@@ -25,6 +25,7 @@ const loadHistory = (): HistoryItem[] => {
 
 const Index = () => {
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const [prediction, setPrediction] = useState<"real" | "fake" | null>(null);
   const [confidence, setConfidence] = useState<number | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>(loadHistory);
@@ -163,7 +164,10 @@ const Index = () => {
         </section>
 
         <Card className="p-6 md:p-8 cyber-border bg-card/50 backdrop-blur space-y-6">
-          <FileUpload onFileSelect={handleFileSelect} isProcessing={isProcessing} />
+          <FileUpload
+            onFileSelect={handleFileSelect}
+            isProcessing={isProcessing || isRecording}
+          />
 
           <div className="flex items-center gap-4">
             <Separator className="flex-1" />
@@ -176,6 +180,7 @@ const Index = () => {
           <VoiceRecorder
             onRecordingComplete={handleRecordingComplete}
             isProcessing={isProcessing}
+            onRecordingStateChange={setIsRecording}
           />
         </Card>
 
