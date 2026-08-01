@@ -12,6 +12,11 @@ interface VoiceRecorderProps {
 const MAX_SECONDS = 30;
 const MIN_MS = 700;
 const BARS = 7;
+// Peak RMS below this means the mic captured effectively nothing.
+const SILENCE_RMS = 0.015;
+// Minimum voiced frames required (guards against a single click/pop).
+const MIN_VOICED_FRAMES = 5;
+const MIN_BLOB_BYTES = 2000;
 
 export const VoiceRecorder = ({
   onRecordingComplete,
@@ -29,6 +34,9 @@ export const VoiceRecorder = ({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const peakRmsRef = useRef(0);
+  const voicedFramesRef = useRef(0);
+  const analysedRef = useRef(false);
 
   const cleanup = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
