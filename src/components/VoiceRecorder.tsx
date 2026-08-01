@@ -6,6 +6,7 @@ import { Button } from "./ui/button";
 interface VoiceRecorderProps {
   onRecordingComplete: (blob: Blob) => void;
   isProcessing: boolean;
+  onRecordingStateChange?: (recording: boolean) => void;
 }
 
 const MAX_SECONDS = 30;
@@ -15,6 +16,7 @@ const BARS = 7;
 export const VoiceRecorder = ({
   onRecordingComplete,
   isProcessing,
+  onRecordingStateChange,
 }: VoiceRecorderProps) => {
   const [isRecording, setIsRecording] = useState(false);
   const [seconds, setSeconds] = useState(0);
