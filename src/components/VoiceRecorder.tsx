@@ -12,6 +12,11 @@ interface VoiceRecorderProps {
 const MAX_SECONDS = 30;
 const MIN_MS = 700;
 const BARS = 7;
+// Peak RMS below this means the mic captured effectively nothing.
+const SILENCE_RMS = 0.015;
+// Minimum voiced frames required (guards against a single click/pop).
+const MIN_VOICED_FRAMES = 5;
+const MIN_BLOB_BYTES = 2000;
 
 export const VoiceRecorder = ({
   onRecordingComplete,
@@ -29,6 +34,9 @@ export const VoiceRecorder = ({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const rafRef = useRef<number | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const peakRmsRef = useRef(0);
+  const voicedFramesRef = useRef(0);
+  const analysedRef = useRef(false);
 
   const cleanup = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -79,6 +87,9 @@ export const VoiceRecorder = ({
       mediaRecorderRef.current = mediaRecorder;
       chunksRef.current = [];
       startedAtRef.current = Date.now();
+      peakRmsRef.current = 0;
+      voicedFramesRef.current = 0;
+      analysedRef.current = false;
 
       mediaRecorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
@@ -88,6 +99,9 @@ export const VoiceRecorder = ({
         const duration = Date.now() - startedAtRef.current;
         // The detection service expects a WAV-typed payload.
         const blob = new Blob(chunksRef.current, { type: "audio/wav" });
+        const peak = peakRmsRef.current;
+        const voiced = voicedFramesRef.current;
+        const measured = analysedRef.current;
         cleanup();
         onRecordingStateChange?.(false);
 
@@ -99,6 +113,15 @@ export const VoiceRecorder = ({
           toast.error("Recording too short — hold for at least a second.");
           return;
         }
+        // Reject silent takes locally so we never pay for a slow server round-trip.
+        if (measured && (peak < SILENCE_RMS || voiced < MIN_VOICED_FRAMES)) {
+          toast.error("No speech detected — check your mic and speak up.");
+          return;
+        }
+        if (blob.size < MIN_BLOB_BYTES) {
+          toast.error("Recording is too quiet or too small to analyze.");
+          return;
+        }
         onRecordingComplete(blob);
       };
 
@@ -108,7 +131,6 @@ export const VoiceRecorder = ({
         setIsRecording(false);
         onRecordingStateChange?.(false);
       };
-
 
       // Live input level meter
       try {
@@ -126,6 +148,9 @@ export const VoiceRecorder = ({
             sum += v * v;
           }
           const rms = Math.sqrt(sum / data.length);
+          analysedRef.current = true;
+          if (rms > peakRmsRef.current) peakRmsRef.current = rms;
+          if (rms >= SILENCE_RMS) voicedFramesRef.current += 1;
           setLevels((prev) => [
             ...prev.slice(1),
             Math.min(1, Math.max(0.12, rms * 4)),
