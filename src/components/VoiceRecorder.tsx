@@ -49,7 +49,8 @@ export const VoiceRecorder = ({
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     setIsRecording(false);
-  }, []);
+    onRecordingStateChange?.(false);
+  }, [onRecordingStateChange]);
 
   const startRecording = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -85,10 +86,10 @@ export const VoiceRecorder = ({
 
       mediaRecorder.onstop = () => {
         const duration = Date.now() - startedAtRef.current;
-        const blob = new Blob(chunksRef.current, {
-          type: mediaRecorder.mimeType || mimeType || "audio/webm",
-        });
+        // The detection service expects a WAV-typed payload.
+        const blob = new Blob(chunksRef.current, { type: "audio/wav" });
         cleanup();
+        onRecordingStateChange?.(false);
 
         if (blob.size === 0) {
           toast.error("No audio captured. Please try again.");
@@ -105,7 +106,9 @@ export const VoiceRecorder = ({
         toast.error("Recording error occurred.");
         cleanup();
         setIsRecording(false);
+        onRecordingStateChange?.(false);
       };
+
 
       // Live input level meter
       try {
