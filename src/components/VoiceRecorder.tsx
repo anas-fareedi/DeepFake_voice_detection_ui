@@ -150,8 +150,11 @@ export const VoiceRecorder = ({
 
       // Live input level meter
       try {
-        const ctx = new AudioContext();
+        const ctx = getAudioContext();
+        // iOS starts contexts suspended until a user gesture resumes them.
+        if (ctx.state === "suspended") ctx.resume().catch(() => undefined);
         audioCtxRef.current = ctx;
+
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 512;
         ctx.createMediaStreamSource(stream).connect(analyser);
