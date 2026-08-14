@@ -1,7 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Mic, Square } from "lucide-react";
+import { Mic, Square, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
+import { convertToWav, getAudioContext } from "@/lib/audio";
+
 
 interface VoiceRecorderProps {
   onRecordingComplete: (blob: Blob) => void;
