@@ -97,10 +97,11 @@ export const VoiceRecorder = ({
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
 
-      mediaRecorder.onstop = () => {
+      mediaRecorder.onstop = async () => {
         const duration = Date.now() - startedAtRef.current;
-        // The detection service expects a WAV-typed payload.
-        const blob = new Blob(chunksRef.current, { type: "audio/wav" });
+        // Keep the recorder's native container here; we transcode below.
+        const recordedType = mediaRecorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: recordedType });
         const peak = peakRmsRef.current;
         const voiced = voicedFramesRef.current;
         const measured = analysedRef.current;
@@ -124,8 +125,19 @@ export const VoiceRecorder = ({
           toast.error("Recording is too quiet or too small to analyze.");
           return;
         }
-        onRecordingComplete(blob);
+
+        // Mobile browsers record AAC/MP4 or Opus — the detector only reads WAV.
+        setIsConverting(true);
+        try {
+          const wav = await convertToWav(blob);
+          onRecordingComplete(wav);
+        } catch {
+          toast.error("Couldn't process the recording. Please try again.");
+        } finally {
+          setIsConverting(false);
+        }
       };
+
 
       mediaRecorder.onerror = () => {
         toast.error("Recording error occurred.");
