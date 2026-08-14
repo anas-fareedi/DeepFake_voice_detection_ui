@@ -1,7 +1,9 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Mic, Square } from "lucide-react";
+import { Mic, Square, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
+import { convertToWav, getAudioContext } from "@/lib/audio";
+
 
 interface VoiceRecorderProps {
   onRecordingComplete: (blob: Blob) => void;
@@ -24,8 +26,10 @@ export const VoiceRecorder = ({
   onRecordingStateChange,
 }: VoiceRecorderProps) => {
   const [isRecording, setIsRecording] = useState(false);
+  const [isConverting, setIsConverting] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0.15));
+
 
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -95,10 +99,11 @@ export const VoiceRecorder = ({
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
 
-      mediaRecorder.onstop = () => {
+      mediaRecorder.onstop = async () => {
         const duration = Date.now() - startedAtRef.current;
-        // The detection service expects a WAV-typed payload.
-        const blob = new Blob(chunksRef.current, { type: "audio/wav" });
+        // Keep the recorder's native container here; we transcode below.
+        const recordedType = mediaRecorder.mimeType || mimeType || "audio/webm";
+        const blob = new Blob(chunksRef.current, { type: recordedType });
         const peak = peakRmsRef.current;
         const voiced = voicedFramesRef.current;
         const measured = analysedRef.current;
@@ -122,8 +127,19 @@ export const VoiceRecorder = ({
           toast.error("Recording is too quiet or too small to analyze.");
           return;
         }
-        onRecordingComplete(blob);
+
+        // Mobile browsers record AAC/MP4 or Opus — the detector only reads WAV.
+        setIsConverting(true);
+        try {
+          const wav = await convertToWav(blob);
+          onRecordingComplete(wav);
+        } catch {
+          toast.error("Couldn't process the recording. Please try again.");
+        } finally {
+          setIsConverting(false);
+        }
       };
+
 
       mediaRecorder.onerror = () => {
         toast.error("Recording error occurred.");
@@ -134,8 +150,11 @@ export const VoiceRecorder = ({
 
       // Live input level meter
       try {
-        const ctx = new AudioContext();
+        const ctx = getAudioContext();
+        // iOS starts contexts suspended until a user gesture resumes them.
+        if (ctx.state === "suspended") ctx.resume().catch(() => undefined);
         audioCtxRef.current = ctx;
+
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 512;
         ctx.createMediaStreamSource(stream).connect(analyser);
@@ -198,7 +217,7 @@ export const VoiceRecorder = ({
       <Button
         type="button"
         onClick={handleToggleRecording}
-        disabled={isProcessing}
+        disabled={isProcessing || isConverting}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
         className={`relative w-24 h-24 md:w-32 md:h-32 rounded-full transition-all duration-300 ${
@@ -207,7 +226,9 @@ export const VoiceRecorder = ({
             : "bg-gradient-to-br from-primary to-accent hover:scale-105 glow-cyan"
         }`}
       >
-        {isRecording ? (
+        {isConverting ? (
+          <Loader2 className="w-10 h-10 md:w-12 md:h-12 animate-spin" />
+        ) : isRecording ? (
           <Square className="w-10 h-10 md:w-12 md:h-12" />
         ) : (
           <Mic className="w-10 h-10 md:w-12 md:h-12" />
@@ -220,14 +241,19 @@ export const VoiceRecorder = ({
 
       <div className="text-center space-y-2">
         <p className="text-lg font-semibold text-foreground">
-          {isRecording
+          {isConverting
+            ? "Preparing audio…"
+            : isRecording
             ? `Recording… ${seconds}s / ${MAX_SECONDS}s`
             : "Record Voice"}
         </p>
         <p className="text-sm text-muted-foreground">
-          {isRecording
+          {isConverting
+            ? "Converting your recording for analysis"
+            : isRecording
             ? "Tap again to stop and analyze"
             : `Tap to start (up to ${MAX_SECONDS} seconds)`}
+
         </p>
       </div>
 
