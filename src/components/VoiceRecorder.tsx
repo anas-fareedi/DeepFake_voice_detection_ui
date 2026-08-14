@@ -217,7 +217,7 @@ export const VoiceRecorder = ({
       <Button
         type="button"
         onClick={handleToggleRecording}
-        disabled={isProcessing}
+        disabled={isProcessing || isConverting}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
         className={`relative w-24 h-24 md:w-32 md:h-32 rounded-full transition-all duration-300 ${
@@ -226,13 +226,16 @@ export const VoiceRecorder = ({
             : "bg-gradient-to-br from-primary to-accent hover:scale-105 glow-cyan"
         }`}
       >
-        {isRecording ? (
+        {isConverting ? (
+          <Loader2 className="w-10 h-10 md:w-12 md:h-12 animate-spin" />
+        ) : isRecording ? (
           <Square className="w-10 h-10 md:w-12 md:h-12" />
         ) : (
           <Mic className="w-10 h-10 md:w-12 md:h-12" />
         )}
 
         {isRecording && (
+
           <span className="absolute inset-0 rounded-full border-4 border-cyber-red animate-ping opacity-75" />
         )}
       </Button>
