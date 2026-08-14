@@ -235,21 +235,25 @@ export const VoiceRecorder = ({
         )}
 
         {isRecording && (
-
           <span className="absolute inset-0 rounded-full border-4 border-cyber-red animate-ping opacity-75" />
         )}
       </Button>
 
       <div className="text-center space-y-2">
         <p className="text-lg font-semibold text-foreground">
-          {isRecording
+          {isConverting
+            ? "Preparing audio…"
+            : isRecording
             ? `Recording… ${seconds}s / ${MAX_SECONDS}s`
             : "Record Voice"}
         </p>
         <p className="text-sm text-muted-foreground">
-          {isRecording
+          {isConverting
+            ? "Converting your recording for analysis"
+            : isRecording
             ? "Tap again to stop and analyze"
             : `Tap to start (up to ${MAX_SECONDS} seconds)`}
+
         </p>
       </div>
 
