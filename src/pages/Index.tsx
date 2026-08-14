@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Shield, Waves } from "lucide-react";
 import { toast } from "sonner";
-import { analyzeAudio } from "@/lib/audio";
+import { analyzeAudio, convertToWav, getExtension } from "@/lib/audio";
 
 const HISTORY_KEY = "dvd_history_v1";
 const MAX_HISTORY = 10;
@@ -61,7 +61,27 @@ const Index = () => {
       setConfidence(null);
 
       try {
-        const { result, fileName } = await analyzeAudio(audioData, fallbackName, {
+        // Normalize anything that isn't already WAV (m4a/mp3 from phones, etc.)
+        let payload = audioData;
+        const name = audioData instanceof File ? audioData.name : "";
+        const alreadyWav =
+          audioData.type.includes("wav") || getExtension(name) === "wav";
+        if (!alreadyWav) {
+          try {
+            const wav = await convertToWav(audioData);
+            payload =
+              audioData instanceof File
+                ? new File([wav], name.replace(/\.[^.]+$/, "") + ".wav", {
+                    type: "audio/wav",
+                  })
+                : wav;
+          } catch {
+            // Fall back to the original payload; the server may still handle it.
+          }
+        }
+        if (controller.signal.aborted) return;
+
+        const { result, fileName } = await analyzeAudio(payload, fallbackName, {
           signal: controller.signal,
           onRetry: (attempt) =>
             toast.message("Warming up the detector…", {
