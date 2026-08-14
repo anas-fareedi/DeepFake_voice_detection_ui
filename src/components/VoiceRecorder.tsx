@@ -213,57 +213,49 @@ export const VoiceRecorder = ({
   }, [isRecording, startRecording, stopRecording]);
 
   return (
-    <div className="flex flex-col items-center space-y-6">
+    <div className="flex flex-col items-center gap-3">
       <Button
         type="button"
         onClick={handleToggleRecording}
         disabled={isProcessing || isConverting}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
-        className={`relative w-24 h-24 md:w-32 md:h-32 rounded-full transition-all duration-300 ${
+        size="sm"
+        className={`relative h-10 gap-2 rounded-full px-5 text-sm font-semibold transition-all duration-300 ${
           isRecording
-            ? "bg-cyber-red hover:bg-cyber-red/90 animate-pulse-glow glow-red"
-            : "bg-gradient-to-br from-primary to-accent hover:scale-105 glow-cyan"
+            ? "bg-cyber-red hover:bg-cyber-red/90 glow-red"
+            : "bg-gradient-to-br from-primary to-accent hover:scale-[1.03] glow-cyan"
         }`}
       >
         {isConverting ? (
-          <Loader2 className="w-10 h-10 md:w-12 md:h-12 animate-spin" />
+          <Loader2 className="w-4 h-4 animate-spin" />
         ) : isRecording ? (
-          <Square className="w-10 h-10 md:w-12 md:h-12" />
+          <Square className="w-4 h-4" />
         ) : (
-          <Mic className="w-10 h-10 md:w-12 md:h-12" />
+          <Mic className="w-4 h-4" />
         )}
-
-        {isRecording && (
-          <span className="absolute inset-0 rounded-full border-4 border-cyber-red animate-ping opacity-75" />
-        )}
+        {isConverting
+          ? "Preparing…"
+          : isRecording
+          ? `Stop · ${seconds}s`
+          : "Record voice"}
       </Button>
 
-      <div className="text-center space-y-2">
-        <p className="text-lg font-semibold text-foreground">
-          {isConverting
-            ? "Preparing audio…"
-            : isRecording
-            ? `Recording… ${seconds}s / ${MAX_SECONDS}s`
-            : "Record Voice"}
-        </p>
-        <p className="text-sm text-muted-foreground">
-          {isConverting
-            ? "Converting your recording for analysis"
-            : isRecording
-            ? "Tap again to stop and analyze"
-            : `Tap to start (up to ${MAX_SECONDS} seconds)`}
-
-        </p>
-      </div>
+      <p className="text-xs text-muted-foreground text-center">
+        {isConverting
+          ? "Converting your recording for analysis"
+          : isRecording
+          ? `Tap to stop and analyze (max ${MAX_SECONDS}s)`
+          : `Tap to start — up to ${MAX_SECONDS} seconds`}
+      </p>
 
       {isRecording && (
-        <div className="flex h-12 items-center gap-1.5" aria-hidden="true">
+        <div className="flex h-6 items-end gap-1" aria-hidden="true">
           {levels.map((level, i) => (
             <div
               key={i}
-              className="w-1.5 rounded-full bg-cyber-red transition-[height] duration-100"
-              style={{ height: `${Math.round(level * 48)}px` }}
+              className="w-1 rounded-full bg-cyber-red transition-[height] duration-100"
+              style={{ height: `${Math.max(4, Math.round(level * 24))}px` }}
             />
           ))}
         </div>

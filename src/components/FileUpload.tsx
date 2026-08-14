@@ -79,16 +79,15 @@ export const FileUpload = ({ onFileSelect, isProcessing }: FileUploadProps) => {
       />
       <label
         htmlFor="file-upload"
-        className="flex flex-col items-center justify-center p-8 md:p-12 space-y-4 cursor-pointer"
+        className="flex items-center gap-3 px-4 py-3 cursor-pointer"
       >
-        <div className="p-4 rounded-full bg-primary/10 border border-primary/30">
-          <Upload className="w-8 h-8 text-primary" />
+        <div className="p-2 rounded-full bg-primary/10 border border-primary/30 shrink-0">
+          <Upload className="w-4 h-4 text-primary" />
         </div>
-        <div className="text-center space-y-2">
-          <p className="text-lg font-semibold text-foreground">Upload Audio File</p>
-          <p className="text-sm text-muted-foreground">Drag & drop or click to select</p>
-          <p className="text-xs text-muted-foreground">
-            Supports .wav, .mp3, .m4a — up to 25 MB
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-foreground">Upload audio file</p>
+          <p className="text-xs text-muted-foreground truncate">
+            Drag &amp; drop or click — .wav, .mp3, .m4a up to 25 MB
           </p>
         </div>
       </label>
