@@ -61,8 +61,7 @@ export const VoiceRecorder = ({
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     setIsRecording(false);
-    onRecordingStateChange?.(false);
-  }, [onRecordingStateChange]);
+  }, []);
 
   const startRecording = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -108,23 +107,26 @@ export const VoiceRecorder = ({
         const voiced = voicedFramesRef.current;
         const measured = analysedRef.current;
         cleanup();
-        onRecordingStateChange?.(false);
 
         if (blob.size === 0) {
           toast.error("No audio captured. Please try again.");
+          onRecordingStateChange?.(false);
           return;
         }
         if (duration < MIN_MS) {
           toast.error("Recording too short — hold for at least a second.");
+          onRecordingStateChange?.(false);
           return;
         }
         // Reject silent takes locally so we never pay for a slow server round-trip.
         if (measured && (peak < SILENCE_RMS || voiced < MIN_VOICED_FRAMES)) {
           toast.error("No speech detected — check your mic and speak up.");
+          onRecordingStateChange?.(false);
           return;
         }
         if (blob.size < MIN_BLOB_BYTES) {
           toast.error("Recording is too quiet or too small to analyze.");
+          onRecordingStateChange?.(false);
           return;
         }
 
@@ -137,6 +139,7 @@ export const VoiceRecorder = ({
           toast.error("Couldn't process the recording. Please try again.");
         } finally {
           setIsConverting(false);
+          onRecordingStateChange?.(false);
         }
       };
 
@@ -195,7 +198,7 @@ export const VoiceRecorder = ({
       onRecordingStateChange?.(true);
     } catch (error) {
       cleanup();
-      onRecordingStateChange?.(false);
+      setIsRecording(false);
       const name = (error as Error)?.name;
       if (name === "NotAllowedError") {
         toast.error("Microphone access denied. Allow it in your browser settings.");
@@ -205,7 +208,7 @@ export const VoiceRecorder = ({
         toast.error("Failed to access microphone.");
       }
     }
-  }, [cleanup, onRecordingComplete, onRecordingStateChange, stopRecording]);
+  }, [cleanup, onRecordingComplete, stopRecording]);
 
   const handleToggleRecording = useCallback(() => {
     if (isRecording) stopRecording();
