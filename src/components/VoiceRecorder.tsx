@@ -26,6 +26,7 @@ export const VoiceRecorder = ({
   onRecordingStateChange,
 }: VoiceRecorderProps) => {
   const [isRecording, setIsRecording] = useState(false);
+  const [isStarting, setIsStarting] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0.15));
@@ -41,6 +42,7 @@ export const VoiceRecorder = ({
   const peakRmsRef = useRef(0);
   const voicedFramesRef = useRef(0);
   const analysedRef = useRef(false);
+  const recordingBusyRef = useRef(false);
 
   const cleanup = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
@@ -63,11 +65,24 @@ export const VoiceRecorder = ({
     setIsRecording(false);
   }, []);
 
+  const releaseRecordingLock = useCallback(() => {
+    recordingBusyRef.current = false;
+    setIsStarting(false);
+    setIsRecording(false);
+    setIsConverting(false);
+    onRecordingStateChange?.(false);
+  }, [onRecordingStateChange]);
+
   const startRecording = useCallback(async () => {
+    if (recordingBusyRef.current || isProcessing) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       toast.error("Recording isn't supported in this browser.");
       return;
     }
+
+    recordingBusyRef.current = true;
+    setIsStarting(true);
+    onRecordingStateChange?.(true);
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -107,26 +122,27 @@ export const VoiceRecorder = ({
         const voiced = voicedFramesRef.current;
         const measured = analysedRef.current;
         cleanup();
+        mediaRecorderRef.current = null;
 
         if (blob.size === 0) {
           toast.error("No audio captured. Please try again.");
-          onRecordingStateChange?.(false);
+          releaseRecordingLock();
           return;
         }
         if (duration < MIN_MS) {
           toast.error("Recording too short — hold for at least a second.");
-          onRecordingStateChange?.(false);
+          releaseRecordingLock();
           return;
         }
         // Reject silent takes locally so we never pay for a slow server round-trip.
         if (measured && (peak < SILENCE_RMS || voiced < MIN_VOICED_FRAMES)) {
           toast.error("No speech detected — check your mic and speak up.");
-          onRecordingStateChange?.(false);
+          releaseRecordingLock();
           return;
         }
         if (blob.size < MIN_BLOB_BYTES) {
           toast.error("Recording is too quiet or too small to analyze.");
-          onRecordingStateChange?.(false);
+          releaseRecordingLock();
           return;
         }
 
@@ -138,8 +154,7 @@ export const VoiceRecorder = ({
         } catch {
           toast.error("Couldn't process the recording. Please try again.");
         } finally {
-          setIsConverting(false);
-          onRecordingStateChange?.(false);
+          releaseRecordingLock();
         }
       };
 
@@ -147,8 +162,8 @@ export const VoiceRecorder = ({
       mediaRecorder.onerror = () => {
         toast.error("Recording error occurred.");
         cleanup();
-        setIsRecording(false);
-        onRecordingStateChange?.(false);
+        mediaRecorderRef.current = null;
+        releaseRecordingLock();
       };
 
       // Live input level meter
@@ -194,11 +209,12 @@ export const VoiceRecorder = ({
       }, 250);
 
       mediaRecorder.start(250);
+      setIsStarting(false);
       setIsRecording(true);
-      onRecordingStateChange?.(true);
     } catch (error) {
       cleanup();
-      setIsRecording(false);
+      mediaRecorderRef.current = null;
+      releaseRecordingLock();
       const name = (error as Error)?.name;
       if (name === "NotAllowedError") {
         toast.error("Microphone access denied. Allow it in your browser settings.");
@@ -208,7 +224,7 @@ export const VoiceRecorder = ({
         toast.error("Failed to access microphone.");
       }
     }
-  }, [cleanup, onRecordingComplete, stopRecording]);
+  }, [cleanup, isProcessing, onRecordingComplete, onRecordingStateChange, releaseRecordingLock, stopRecording]);
 
   const handleToggleRecording = useCallback(() => {
     if (isRecording) stopRecording();
@@ -220,7 +236,7 @@ export const VoiceRecorder = ({
       <Button
         type="button"
         onClick={handleToggleRecording}
-        disabled={isProcessing || isConverting}
+        disabled={isProcessing || isConverting || isStarting}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
         size="sm"
@@ -230,14 +246,16 @@ export const VoiceRecorder = ({
             : "bg-gradient-to-br from-primary to-accent hover:scale-[1.03] glow-cyan"
         }`}
       >
-        {isConverting ? (
+        {isStarting || isConverting ? (
           <Loader2 className="w-4 h-4 animate-spin" />
         ) : isRecording ? (
           <Square className="w-4 h-4" />
         ) : (
           <Mic className="w-4 h-4" />
         )}
-        {isConverting
+        {isStarting
+          ? "Connecting…"
+          : isConverting
           ? "Preparing…"
           : isRecording
           ? `Stop · ${seconds}s`
@@ -245,7 +263,9 @@ export const VoiceRecorder = ({
       </Button>
 
       <p className="text-xs text-muted-foreground text-center">
-        {isConverting
+        {isStarting
+          ? "Waiting for microphone access"
+          : isConverting
           ? "Converting your recording for analysis"
           : isRecording
           ? `Tap to stop and analyze (max ${MAX_SECONDS}s)`
