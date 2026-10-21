@@ -42,6 +42,10 @@ export const VoiceRecorder = ({
   const voicedFramesRef = useRef(0);
   const analysedRef = useRef(false);
 
+  useEffect(() => {
+    onRecordingStateChange?.(isRecording || isConverting);
+  }, [isRecording, isConverting, onRecordingStateChange]);
+
   const cleanup = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
@@ -192,10 +196,9 @@ export const VoiceRecorder = ({
 
       mediaRecorder.start(250);
       setIsRecording(true);
-      onRecordingStateChange?.(true);
     } catch (error) {
       cleanup();
-      onRecordingStateChange?.(false);
+      setIsRecording(false);
       const name = (error as Error)?.name;
       if (name === "NotAllowedError") {
         toast.error("Microphone access denied. Allow it in your browser settings.");
@@ -205,7 +208,7 @@ export const VoiceRecorder = ({
         toast.error("Failed to access microphone.");
       }
     }
-  }, [cleanup, onRecordingComplete, onRecordingStateChange, stopRecording]);
+  }, [cleanup, onRecordingComplete, stopRecording]);
 
   const handleToggleRecording = useCallback(() => {
     if (isRecording) stopRecording();
@@ -217,7 +220,7 @@ export const VoiceRecorder = ({
       <Button
         type="button"
         onClick={handleToggleRecording}
-        disabled={isProcessing || isConverting}
+        disabled={isProcessing || isConverting || (isRecording && !mediaRecorderRef.current)}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
         size="sm"
