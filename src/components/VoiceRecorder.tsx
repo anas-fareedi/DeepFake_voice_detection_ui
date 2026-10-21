@@ -42,10 +42,6 @@ export const VoiceRecorder = ({
   const voicedFramesRef = useRef(0);
   const analysedRef = useRef(false);
 
-  useEffect(() => {
-    onRecordingStateChange?.(isRecording || isConverting);
-  }, [isRecording, isConverting, onRecordingStateChange]);
-
   const cleanup = useCallback(() => {
     if (timerRef.current) clearInterval(timerRef.current);
     timerRef.current = null;
@@ -65,8 +61,7 @@ export const VoiceRecorder = ({
     const recorder = mediaRecorderRef.current;
     if (recorder && recorder.state !== "inactive") recorder.stop();
     setIsRecording(false);
-    onRecordingStateChange?.(false);
-  }, [onRecordingStateChange]);
+  }, []);
 
   const startRecording = useCallback(async () => {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
@@ -112,23 +107,26 @@ export const VoiceRecorder = ({
         const voiced = voicedFramesRef.current;
         const measured = analysedRef.current;
         cleanup();
-        onRecordingStateChange?.(false);
 
         if (blob.size === 0) {
           toast.error("No audio captured. Please try again.");
+          onRecordingStateChange?.(false);
           return;
         }
         if (duration < MIN_MS) {
           toast.error("Recording too short — hold for at least a second.");
+          onRecordingStateChange?.(false);
           return;
         }
         // Reject silent takes locally so we never pay for a slow server round-trip.
         if (measured && (peak < SILENCE_RMS || voiced < MIN_VOICED_FRAMES)) {
           toast.error("No speech detected — check your mic and speak up.");
+          onRecordingStateChange?.(false);
           return;
         }
         if (blob.size < MIN_BLOB_BYTES) {
           toast.error("Recording is too quiet or too small to analyze.");
+          onRecordingStateChange?.(false);
           return;
         }
 
@@ -141,6 +139,7 @@ export const VoiceRecorder = ({
           toast.error("Couldn't process the recording. Please try again.");
         } finally {
           setIsConverting(false);
+          onRecordingStateChange?.(false);
         }
       };
 
@@ -196,6 +195,7 @@ export const VoiceRecorder = ({
 
       mediaRecorder.start(250);
       setIsRecording(true);
+      onRecordingStateChange?.(true);
     } catch (error) {
       cleanup();
       setIsRecording(false);
@@ -220,7 +220,7 @@ export const VoiceRecorder = ({
       <Button
         type="button"
         onClick={handleToggleRecording}
-        disabled={isProcessing || isConverting || (isRecording && !mediaRecorderRef.current)}
+        disabled={isProcessing || isConverting}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
         size="sm"
