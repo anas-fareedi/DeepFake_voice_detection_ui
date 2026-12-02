@@ -1,3 +1,5 @@
+import { supabase } from "@/integrations/supabase/client";
+
 export const MAX_FILE_SIZE = 25 * 1024 * 1024; // 25 MB
 export const ALLOWED_EXTENSIONS = ["wav", "mp3", "m4a", "webm", "ogg"] as const;
 
@@ -77,26 +79,39 @@ export async function analyzeAudio(
       const formData = new FormData();
       formData.append("file", audio, fileName);
 
-      const response = await fetch(API_URL, {
-        method: "POST",
+      const { data, error } = await supabase.functions.invoke<{
+        prediction?: unknown;
+        confidence?: unknown;
+      }>("voice-predict", {
         body: formData,
         signal: controller.signal,
       });
 
-      if (!response.ok) {
-        if (response.status >= 500 && attempt < retries) {
+      if (error) {
+        if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+        const status = error.context instanceof Response ? error.context.status : undefined;
+        const contextError = error.context instanceof Error ? error.context : null;
+        const isNetworkError =
+          error.name === "FunctionsFetchError" ||
+          contextError?.name === "AbortError" ||
+          contextError?.message.includes("Failed to fetch");
+
+        if ((status === 413)) {
+          throw new Error("Audio file is too large for the server.");
+        }
+        if (((status !== undefined && status >= 500) || isNetworkError) && attempt < retries) {
           onRetry?.(attempt + 1);
           await new Promise((r) => setTimeout(r, delays[attempt + 1]));
           continue;
         }
         throw new Error(
-          response.status === 413
-            ? "Audio file is too large for the server."
-            : `Server error (${response.status}). Please try again.`
+          status !== undefined
+            ? `Detector error (${status}). Please try again.`
+            : "Couldn't connect to the detector. Please try again."
         );
       }
 
-      const data = await response.json().catch(() => null);
       const raw = String(data?.prediction ?? "").toLowerCase();
       if (raw !== "real" && raw !== "fake") {
         throw new Error("Unexpected response from the detection service.");
