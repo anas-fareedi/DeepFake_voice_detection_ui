@@ -13,11 +13,20 @@ const ALLOWED_ORIGINS = new Set([
   'https://id-preview--de56063f-b3ac-4451-8650-08d549ce5f01.lovable.app',
   'https://voice-sentinel-scan.lovable.app',
 ])
+const ALLOWED_PREVIEW_HOST_SUFFIXES = [
+  '.lovable.app',
+  '.lovableproject.com',
+  '.lovableproject-dev.com',
+  '.gpt-eng.com',
+  '.gptengineer.run',
+]
 
 const isAllowedOrigin = (origin: string | null) => {
   if (origin === null || ALLOWED_ORIGINS.has(origin)) return true
   try {
-    return new URL(origin).hostname.endsWith('.lovable.app')
+    const url = new URL(origin)
+    return url.protocol === 'https:' &&
+      ALLOWED_PREVIEW_HOST_SUFFIXES.some((suffix) => url.hostname.endsWith(suffix))
   } catch {
     return false
   }
