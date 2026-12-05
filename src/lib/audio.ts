@@ -37,7 +37,7 @@ export interface PredictionResult {
 }
 
 const API_URL = "https://deepfake-voice-detection-1.onrender.com/predict";
-const ATTEMPT_TIMEOUT = 25000;
+const ATTEMPT_TIMEOUT = 55000;
 
 const normalizeConfidence = (raw: unknown): number => {
   const n = Number(raw ?? 0);
@@ -90,7 +90,8 @@ export async function analyzeAudio(
       if (error) {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
-        const status = error.context instanceof Response ? error.context.status : undefined;
+        const errorResponse = error.context instanceof Response ? error.context : null;
+        const status = errorResponse?.status;
         const contextError = error.context instanceof Error ? error.context : null;
         const isNetworkError =
           error.name === "FunctionsFetchError" ||
@@ -105,10 +106,20 @@ export async function analyzeAudio(
           await new Promise((r) => setTimeout(r, delays[attempt + 1]));
           continue;
         }
+        const responseBody = errorResponse
+          ? await errorResponse
+              .clone()
+              .json()
+              .catch(() => null)
+          : null;
+        const backendMessage =
+          responseBody && typeof responseBody.error === "string"
+            ? responseBody.error
+            : null;
         throw new Error(
-          status !== undefined
+          backendMessage || (status !== undefined
             ? `Detector error (${status}). Please try again.`
-            : "Couldn't connect to the detector. Please try again."
+            : "Couldn't connect to the detector. Please try again.")
         );
       }
 

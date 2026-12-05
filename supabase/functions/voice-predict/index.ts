@@ -4,18 +4,31 @@ const MAX_FILE_BYTES = 25 * 1024 * 1024
 const MAX_REQUEST_BYTES = MAX_FILE_BYTES + 64 * 1024
 const ALLOWED_EXTENSIONS = new Set(['wav', 'mp3', 'm4a', 'webm', 'ogg'])
 const DETECTOR_URL = 'https://deepfake-voice-detection-1.onrender.com/predict'
+const DETECTOR_TIMEOUT_MS = 45_000
 const ALLOWED_ORIGINS = new Set([
   'http://localhost:8080',
+  'http://localhost:8081',
+  'http://127.0.0.1:8080',
+  'http://127.0.0.1:8081',
   'https://id-preview--de56063f-b3ac-4451-8650-08d549ce5f01.lovable.app',
   'https://voice-sentinel-scan.lovable.app',
 ])
+
+const isAllowedOrigin = (origin: string | null) => {
+  if (origin === null || ALLOWED_ORIGINS.has(origin)) return true
+  try {
+    return new URL(origin).hostname.endsWith('.lovable.app')
+  } catch {
+    return false
+  }
+}
 
 const makeCorsHeaders = (request: Request) => {
   const headers = new Headers(corsHeaders)
   const origin = request.headers.get('origin')
   headers.set(
     'Access-Control-Allow-Origin',
-    origin === null ? '*' : ALLOWED_ORIGINS.has(origin) ? origin : 'null',
+    origin === null ? '*' : isAllowedOrigin(origin) ? origin : 'null',
   )
   headers.set('Access-Control-Allow-Methods', 'POST, OPTIONS')
   headers.set('Access-Control-Allow-Headers', 'authorization, x-client-info, apikey, content-type')
@@ -31,7 +44,7 @@ const jsonResponse = (request: Request, body: unknown, status = 200) => {
 
 Deno.serve(async (request) => {
   const origin = request.headers.get('origin')
-  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+  if (!isAllowedOrigin(origin)) {
     return jsonResponse(request, { error: 'This app origin is not allowed.' }, 403)
   }
 
@@ -76,12 +89,14 @@ Deno.serve(async (request) => {
   const upstreamForm = new FormData()
   upstreamForm.append('file', uploadedFile, safeName || `audio.${extension}`)
 
+  const startedAt = Date.now()
   try {
     const upstream = await fetch(DETECTOR_URL, {
       method: 'POST',
       body: upstreamForm,
-      signal: AbortSignal.timeout(25_000),
+      signal: AbortSignal.timeout(DETECTOR_TIMEOUT_MS),
     })
+    console.info('Detector response', { status: upstream.status, durationMs: Date.now() - startedAt })
 
     if (!upstream.ok) {
       if (upstream.status === 413) {
@@ -108,6 +123,10 @@ Deno.serve(async (request) => {
     return jsonResponse(request, { prediction, confidence })
   } catch (error) {
     const timedOut = error instanceof Error && error.name === 'TimeoutError'
+    console.error('Detector request failed', {
+      name: error instanceof Error ? error.name : 'UnknownError',
+      durationMs: Date.now() - startedAt,
+    })
     return jsonResponse(
       request,
       { error: timedOut ? 'The detector took too long to respond.' : 'The detector is unavailable.' },

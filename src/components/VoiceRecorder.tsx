@@ -2,7 +2,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { Mic, Square, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "./ui/button";
-import { convertToWav, getAudioContext } from "@/lib/audio";
+import { getAudioContext } from "@/lib/audio";
 
 
 interface VoiceRecorderProps {
@@ -15,9 +15,9 @@ const MAX_SECONDS = 30;
 const MIN_MS = 700;
 const BARS = 7;
 // Peak RMS below this means the mic captured effectively nothing.
-const SILENCE_RMS = 0.015;
+const SILENCE_RMS = 0.008;
 // Minimum voiced frames required (guards against a single click/pop).
-const MIN_VOICED_FRAMES = 5;
+const MIN_VOICED_FRAMES = 3;
 const MIN_BLOB_BYTES = 2000;
 
 export const VoiceRecorder = ({
@@ -27,7 +27,6 @@ export const VoiceRecorder = ({
 }: VoiceRecorderProps) => {
   const [isRecording, setIsRecording] = useState(false);
   const [isStarting, setIsStarting] = useState(false);
-  const [isConverting, setIsConverting] = useState(false);
   const [seconds, setSeconds] = useState(0);
   const [levels, setLevels] = useState<number[]>(() => Array(BARS).fill(0.15));
 
@@ -69,7 +68,6 @@ export const VoiceRecorder = ({
     recordingBusyRef.current = false;
     setIsStarting(false);
     setIsRecording(false);
-    setIsConverting(false);
     onRecordingStateChange?.(false);
   }, [onRecordingStateChange]);
 
@@ -86,7 +84,11 @@ export const VoiceRecorder = ({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
+        audio: {
+          echoCancellation: { ideal: true },
+          noiseSuppression: { ideal: true },
+          autoGainControl: { ideal: true },
+        },
       });
       streamRef.current = stream;
 
@@ -96,7 +98,10 @@ export const VoiceRecorder = ({
         "audio/mp4",
         "audio/ogg;codecs=opus",
       ];
-      const mimeType = candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? "";
+      const mimeType =
+        typeof MediaRecorder.isTypeSupported === "function"
+          ? candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? ""
+          : "";
 
       const mediaRecorder = new MediaRecorder(
         stream,
@@ -146,16 +151,8 @@ export const VoiceRecorder = ({
           return;
         }
 
-        // Mobile browsers record AAC/MP4 or Opus — the detector only reads WAV.
-        setIsConverting(true);
-        try {
-          const wav = await convertToWav(blob);
-          onRecordingComplete(wav);
-        } catch {
-          toast.error("Couldn't process the recording. Please try again.");
-        } finally {
-          releaseRecordingLock();
-        }
+        onRecordingComplete(blob);
+        releaseRecordingLock();
       };
 
 
@@ -185,9 +182,11 @@ export const VoiceRecorder = ({
             sum += v * v;
           }
           const rms = Math.sqrt(sum / data.length);
-          analysedRef.current = true;
-          if (rms > peakRmsRef.current) peakRmsRef.current = rms;
-          if (rms >= SILENCE_RMS) voicedFramesRef.current += 1;
+          if (ctx.state === "running") {
+            analysedRef.current = true;
+            if (rms > peakRmsRef.current) peakRmsRef.current = rms;
+            if (rms >= SILENCE_RMS) voicedFramesRef.current += 1;
+          }
           setLevels((prev) => [
             ...prev.slice(1),
             Math.min(1, Math.max(0.12, rms * 4)),
@@ -220,6 +219,12 @@ export const VoiceRecorder = ({
         toast.error("Microphone access denied. Allow it in your browser settings.");
       } else if (name === "NotFoundError") {
         toast.error("No microphone found.");
+      } else if (name === "NotReadableError") {
+        toast.error("The microphone is busy or unavailable. Close other apps using it and try again.");
+      } else if (name === "OverconstrainedError") {
+        toast.error("This microphone doesn't support the requested audio settings.");
+      } else if (name === "SecurityError") {
+        toast.error("Microphone access requires a secure connection (HTTPS or localhost).");
       } else {
         toast.error("Failed to access microphone.");
       }
@@ -236,7 +241,7 @@ export const VoiceRecorder = ({
       <Button
         type="button"
         onClick={handleToggleRecording}
-        disabled={isProcessing || isConverting || isStarting}
+        disabled={isProcessing || isStarting}
         aria-label={isRecording ? "Stop recording" : "Start recording"}
         aria-pressed={isRecording}
         size="sm"
@@ -246,7 +251,7 @@ export const VoiceRecorder = ({
             : "bg-gradient-to-br from-primary to-accent hover:scale-[1.03] glow-cyan"
         }`}
       >
-        {isStarting || isConverting ? (
+        {isStarting ? (
           <Loader2 className="w-4 h-4 animate-spin" />
         ) : isRecording ? (
           <Square className="w-4 h-4" />
@@ -255,8 +260,6 @@ export const VoiceRecorder = ({
         )}
         {isStarting
           ? "Connecting…"
-          : isConverting
-          ? "Preparing…"
           : isRecording
           ? `Stop · ${seconds}s`
           : "Record voice"}
@@ -265,8 +268,6 @@ export const VoiceRecorder = ({
       <p className="text-xs text-muted-foreground text-center">
         {isStarting
           ? "Waiting for microphone access"
-          : isConverting
-          ? "Converting your recording for analysis"
           : isRecording
           ? `Tap to stop and analyze (max ${MAX_SECONDS}s)`
           : `Tap to start — up to ${MAX_SECONDS} seconds`}
