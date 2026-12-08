@@ -12,6 +12,7 @@ const ALLOWED_ORIGINS = new Set([
   'http://127.0.0.1:8081',
   'https://id-preview--de56063f-b3ac-4451-8650-08d549ce5f01.lovable.app',
   'https://voice-sentinel-scan.lovable.app',
+  'https://voicesentinal.anasfareedi.in',
 ])
 const ALLOWED_PREVIEW_HOST_SUFFIXES = [
   '.lovable.app',
